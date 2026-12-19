@@ -19,6 +19,7 @@ from benchmarks.contracts import (
     ResultArtifact,
     UnsupportedExecutionError,
 )
+from benchmarks.providers.torch_diagnostics import inspect_module, precision_settings
 
 
 @dataclass
@@ -141,6 +142,24 @@ class TorchBatchDetectionWorkload(BatchDetectionWorkload):
 
             torch.cuda.synchronize(prepared.device)
 
+    def _placement(self, actual: str) -> dict[str, Any]:
+        """Distinguish observed module placement from declared host boundaries."""
+        return {
+            "scope": "functional_verification",
+            "hybrid_model": False,
+            "components": {
+                "public_input": {"device": "cpu", "evidence": "workload_contract"},
+                "neural_model": {
+                    "device": actual,
+                    "evidence": "all_parameters_and_buffers",
+                },
+                "verification_labels": {
+                    "device": "cpu",
+                    "evidence": "numpy_result",
+                },
+            },
+        }
+
     def verification_output(
         self,
         phase: str,
@@ -148,13 +167,9 @@ class TorchBatchDetectionWorkload(BatchDetectionWorkload):
         result: ResultArtifact,
     ) -> ResultArtifact:
         evidence = super().verification_output(phase, prepared, result)
-        module = prepared.model.backend_model
-        actual = str(next(module.parameters()).device)
-        if actual != prepared.device:
-            raise RuntimeError(
-                f"Requested device {prepared.device!r}, observed {actual!r}"
-            )
+        observed = inspect_module(prepared.model.backend_model, prepared.device)
         self.synchronize(prepared)
+        actual = observed["actual_device"]
         return replace(
             evidence,
             metadata={
@@ -162,8 +177,40 @@ class TorchBatchDetectionWorkload(BatchDetectionWorkload):
                 "requested_device": prepared.device,
                 "actual_device": actual,
                 "device_scope": "neural model or representation",
+                "placement": self._placement(actual),
+                "precision": {
+                    "parameter_dtypes": observed["parameter_dtypes"],
+                    "buffer_dtypes": observed["buffer_dtypes"],
+                    **precision_settings(prepared.device),
+                },
             },
         )
+
+
+class TorchEmbeddingDetectionWorkload(TorchBatchDetectionWorkload):
+    """Neural text representation followed by a declared CPU detector.
+
+    The built-in BERT scenarios use this workload for both devices. Only the
+    fitted representation placement is verified by inspecting tensors;
+    tokenization and the separate CPU detector are the pipeline contract,
+    not individually profiled operations. Host transfers remain part of
+    the public fit/predict operations.
+    """
+
+    def _placement(self, actual: str) -> dict[str, Any]:
+        placement = super()._placement(actual)
+        components = placement["components"]
+        components["representation"] = components.pop("neural_model")
+        components["tokenization"] = {
+            "device": "cpu",
+            "evidence": "workload_contract",
+        }
+        components["detector"] = {
+            "device": "cpu",
+            "evidence": "workload_contract",
+        }
+        placement["hybrid_model"] = actual != "cpu"
+        return placement
 
 
 class TorchReconstructionWorkload(TorchBatchDetectionWorkload):
@@ -172,6 +219,18 @@ class TorchReconstructionWorkload(TorchBatchDetectionWorkload):
     CPU and CUDA use the same operation and state policy; the inherited
     description determines synchronization from the configured device.
     """
+
+    def _placement(self, actual: str) -> dict[str, Any]:
+        placement = super()._placement(actual)
+        placement["components"]["preprocessing"] = {
+            "device": "cpu",
+            "evidence": "workload_contract",
+        }
+        placement["components"]["threshold_calibration_and_labels"] = {
+            "device": "cpu",
+            "evidence": "workload_contract",
+        }
+        return placement
 
     def describe(self, params: Mapping[str, Any]) -> Mapping[str, PhaseCapabilities]:
         capabilities = dict(super().describe(params))

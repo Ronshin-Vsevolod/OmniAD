@@ -49,7 +49,7 @@ scenarios:
               n_estimators: *trees
               n_jobs: *jobs
     workload:
-      provider: benchmarks.providers.workloads:TorchBatchDetectionWorkload
+      provider: benchmarks.providers.workloads:TorchEmbeddingDetectionWorkload
       phases:
         fit:
           state: fresh_trial

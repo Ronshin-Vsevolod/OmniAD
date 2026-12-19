@@ -16,7 +16,12 @@ from pathlib import Path
 import pytest
 
 from benchmarks.config import MetricSpec, Scenario
-from benchmarks.engine import ComparisonExecution, DatasetExecution, ScenarioExecution
+from benchmarks.engine import (
+    ComparisonExecution,
+    DatasetExecution,
+    PhaseExecution,
+    ScenarioExecution,
+)
 from benchmarks.measurement import PhaseMeasurement, TimedObservation, TrialRound
 from benchmarks.metrics import complete_timing_group, metric_availability
 from benchmarks.reporting import _median_interval, generate_report
@@ -121,6 +126,52 @@ def _report(
 def _rows(path: Path) -> list[dict[str, str]]:
     with path.open(newline="", encoding="utf-8") as source:
         return list(csv.DictReader(source))
+
+
+def test_offline_report_preserves_execution_diagnostics(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario, result = _case()
+    metadata = {
+        "actual_device": "cuda:0",
+        "placement": {
+            "hybrid_model": True,
+            "components": {
+                "representation": {
+                    "device": "cuda:0",
+                    "evidence": "all_parameters_and_buffers",
+                },
+                "detector": {"device": "cpu", "evidence": "workload_contract"},
+            },
+        },
+        "precision": {
+            "parameter_dtypes": ["torch.float32"],
+            "buffer_dtypes": ["torch.int64"],
+            "cuda_backend_settings": {"optional_setting": None},
+        },
+    }
+    result = result.model_copy(
+        update={
+            "phases": (
+                PhaseExecution(
+                    role="reference",
+                    phase="fit",
+                    requested_state_policy="fresh_trial",
+                    status="ok",
+                    metadata=metadata,
+                ),
+            ),
+        }
+    )
+    report = _report(tmp_path, scenario, result, monkeypatch)
+    raw = report.parent.parent / "scenarios" / "0000.json"
+    saved = json.loads(raw.read_text(encoding="utf-8"))
+    assert saved["execution"]["phases"][0]["metadata"] == metadata
+    content = report.read_text(encoding="utf-8")
+    assert '"hybrid_model": true' in content
+    assert '"parameter_dtypes": ["torch.float32"]' in content
+    assert '"optional_setting": null' in content
 
 
 def test_worker_level_medians_and_paired_ratios(

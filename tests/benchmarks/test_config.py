@@ -365,6 +365,46 @@ def test_cli_validate_and_plan_save_resolved_config(
     assert saved["scenarios"][0]["measurement"]["trials_per_worker"] == 4
 
 
+def test_cli_device_override_preserves_resolved_scenario(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = _suite_dict()
+    config["scenarios"][0]["device"] = "cpu"
+    path = _write_suite(tmp_path, config)
+    original = load_suite(path)
+    selected = original.scenarios[1]
+    output = tmp_path / "resolved.json"
+
+    arguments = [
+        "plan",
+        str(path),
+        "--scenario",
+        selected.name,
+        "--device",
+        "cuda:1",
+        "--output",
+        str(output),
+    ]
+    assert main(arguments) == 0
+    assert "device=cuda:1" in capsys.readouterr().out
+    saved = json.loads(output.read_text(encoding="utf-8"))
+    assert len(saved["scenarios"]) == 1
+    assert saved["scenarios"][0] == {
+        **selected.model_dump(mode="json"),
+        "device": "cuda:1",
+    }
+    assert load_suite(path) == original
+
+
+@pytest.mark.parametrize("device", ["auto", "", " "])
+def test_cli_rejects_implicit_device_override(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], device: str
+) -> None:
+    path = _write_suite(tmp_path, _suite_dict())
+    assert main(["validate", str(path), "--device", device]) == 2
+    assert "Scenario device must be explicit" in capsys.readouterr().err
+
+
 def test_cli_rejects_bad_suite(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

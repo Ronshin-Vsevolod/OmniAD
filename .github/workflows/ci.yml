@@ -9,35 +9,42 @@ on:
 jobs:
   quality:
     name: Code Quality
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.9"
           cache: "pip"
 
-      - name: Run pre-commit
-        uses: pre-commit/action@v3.0.1
+      - name: Install pre-commit
+        run: python -m pip install pre-commit
+
+      - name: Cache pre-commit environments
+        uses: actions/cache@v5
         with:
-          extra_args: --all-files
+          path: ~/.cache/pre-commit
+          key: pre-commit-ubuntu-24.04|${{ env.pythonLocation }}|${{ hashFiles('.pre-commit-config.yaml') }}
+
+      - name: Run pre-commit
+        run: pre-commit run --all-files
 
   tests:
     name: Test (Python ${{ matrix.python-version }})
     needs: quality
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.9", "3.10", "3.11", "3.12"]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
           cache: "pip"
@@ -49,11 +56,21 @@ jobs:
       - name: Install dependencies
         run: |
           pip install --upgrade pip setuptools wheel
-          pip install -e ".[dev,viz,streaming]"
+          pip install -e ".[dev,viz,streaming,text]"
+          python -c "import river.anomaly"
+          python -c "from transformers import BertConfig, BertModel, BertTokenizer"
+
+      - name: Cache Hugging Face models
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/huggingface/hub
+          key: huggingface-hub-v1-${{ hashFiles('omniad/presets.py') }}
+          restore-keys: |
+            huggingface-hub-v1-
 
       - name: Run Tests
         run: |
-          pytest tests/ --cov=omniad --cov-report=xml
+          pytest tests/ --cov=omniad --cov-report=xml --durations=20
 
   wheel:
     name: Wheel Smoke Test
@@ -61,10 +78,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: "pip"
@@ -82,9 +99,14 @@ jobs:
         working-directory: /tmp
         run: |
           python - <<'PY'
+          from importlib.resources import files
+
           import numpy as np
 
           import omniad
+
+          control = files("benchmarks") / "controls" / "isolation_forest_control.yaml"
+          assert control.is_file()
 
           X = np.random.default_rng(0).normal(size=(30, 3))
 

@@ -13,7 +13,9 @@ SUITES = ROOT / "suites"
 def test_acceptance_composition_preserves_tasks() -> None:
     paths = sorted(SUITES.glob("*.yaml"))
     suite = load_suite(
-        *paths, ROOT / "isolation_forest_control.yaml", profile="acceptance"
+        *paths,
+        ROOT / "controls" / "isolation_forest_control.yaml",
+        profile="acceptance",
     )
     cases = {case.name: case for case in suite.scenarios}
     assert len(cases) == len(suite.scenarios) == 7

@@ -139,5 +139,5 @@ include = ["omniad*", "benchmarks*"]
 
 [tool.setuptools.package-data]
 benchmarks = [
-    "example_suite.yaml", "isolation_forest_control.yaml", "gpu_suite.yaml", "suites/*.yaml"
+    "example_suite.yaml", "controls/*.yaml", "suites/*.yaml"
 ]

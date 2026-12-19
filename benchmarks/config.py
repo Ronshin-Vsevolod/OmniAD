@@ -494,19 +494,36 @@ def _read_suite_spec(path: str | Path) -> SuiteSpec:
     return SuiteSpec.model_validate(document)
 
 
-def load_suite(*paths: str | Path, profile: str | None = None) -> Suite:
+def load_suite(
+    *paths: str | Path,
+    profile: str | None = None,
+    device: str | None = None,
+) -> Suite:
     """Resolve one or more YAML files into a single executable suite.
 
     Each document keeps its own profile namespace. An explicit built-in
     profile overrides the measurement selection during scenario expansion.
-    No providers are imported or executed.
+    An explicit device overrides only the scenario-level requested device
+    after expansion and validation, preserving scenario names and task
+    parameters. Availability and support are determined by the providers
+    when executed; no providers are imported or executed here.
     """
     if not paths:
         raise ConfigError("At least one suite is required")
     suites = [resolve_suite(_read_suite_spec(path), profile=profile) for path in paths]
     if len(suites) == 1:
-        return suites[0]
-    scenarios = tuple(case for suite in suites for case in suite.scenarios)
-    if len({case.name for case in scenarios}) != len(scenarios):
-        raise ConfigError("Combined scenario names must be unique")
-    return Suite(name="+".join(suite.name for suite in suites), scenarios=scenarios)
+        suite = suites[0]
+    else:
+        scenarios = tuple(case for item in suites for case in item.scenarios)
+        if len({case.name for case in scenarios}) != len(scenarios):
+            raise ConfigError("Combined scenario names must be unique")
+        suite = Suite(name="+".join(item.name for item in suites), scenarios=scenarios)
+
+    if device is None:
+        return suite
+    # Revalidate rather than overriding a frozen model without validation.
+    scenarios = tuple(
+        Scenario.model_validate({**case.model_dump(), "device": device})
+        for case in suite.scenarios
+    )
+    return suite.model_copy(update={"scenarios": scenarios})

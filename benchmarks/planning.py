@@ -19,6 +19,7 @@ class PlannedScenario:
     timed_trials: int
     warmup_calls: int
     max_case_duration_seconds: float
+    device: str | None = None
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,7 @@ def _plan_scenario(scenario: Scenario) -> PlannedScenario:
         timed_trials=timed_trials,
         warmup_calls=warmups * profile.worker_groups * subjects,
         max_case_duration_seconds=profile.max_case_duration_seconds,
+        device=scenario.device,
     )
 
 
@@ -94,7 +96,8 @@ def format_plan(plan: Plan) -> str:
     ]
     for case in plan.scenarios:
         lines.append(
-            f"- {case.name}: profile={case.profile}, subjects={case.subjects}, "
+            f"- {case.name}: device={case.device or 'unspecified'}, "
+            f"profile={case.profile}, subjects={case.subjects}, "
             f"phases={case.measured_phases}, workers={case.worker_groups}, "
             f"timed_trials={case.timed_trials}, warmups={case.warmup_calls}, "
             f"max_case_duration={case.max_case_duration_seconds:g}s"

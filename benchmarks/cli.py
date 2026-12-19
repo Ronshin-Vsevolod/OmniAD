@@ -92,6 +92,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             action="append",
             help="Select exact resolved scenario name; repeat to select several",
         )
+        command.add_argument(
+            "--device",
+            help="Override requested device (e.g. cpu or cuda:0); no CPU fallback",
+        )
     run.add_argument("--threads", type=int, help="Set numerical library thread limits")
     run.add_argument(
         "--output",
@@ -111,7 +115,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(generate_report(args.run_dir))
             return 0
         try:
-            suite = load_suite(*args.config, profile=args.profile)
+            suite = load_suite(
+                *args.config,
+                profile=args.profile,
+                device=args.device,
+            )
             if args.scenario:
                 names = set(args.scenario)
                 selected = [s for s in suite.scenarios if s.name in names]
@@ -143,7 +151,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.threads is not None and args.threads < 1:
                 raise ConfigError("--threads must be positive")
             print(
-                f"Running {len(suite.scenarios)} benchmark scenarios...",
+                f"Running {len(suite.scenarios)} benchmark scenarios"
+                + (f" with requested device {args.device}" if args.device else "")
+                + "...",
                 file=sys.stderr,
                 flush=True,
             )
