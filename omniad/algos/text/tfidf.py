@@ -31,7 +31,7 @@ class TfidfDetectorAdapter(BaseRepresentationAdapter, BaseCompositionAdapter):
     Parameters
     ----------
     detector : str, default="IsolationForest"
-        Backend anomaly detector. Supported: "IsolationForest", "LOF", "OCSVM".
+        Backend anomaly detector. Supported: "IsolationForest".
     max_features : int, default=1000
         Maximum number of TF-IDF features (vocabulary size).
     ngram_range : tuple[int, int], default=(1, 1)
