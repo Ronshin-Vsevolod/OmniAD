@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from typing import Any
 
+import matplotlib.pyplot as plt
 import numpy as np
 import numpy.typing as npt
 
-from omniad.viz.utils import _check_viz_deps, _save_or_show
+from omniad.viz.utils import _save_or_show
 
 
 def plot_anomaly_heatmap(
@@ -38,9 +39,6 @@ def plot_anomaly_heatmap(
     save_path : str or None
         If provided, save figure to this path instead of showing.
     """
-    _check_viz_deps()
-    import matplotlib.pyplot as plt
-
     # Handle CHW -> HWC
     img = image.copy()
     if img.ndim == 3 and img.shape[0] in (1, 3):

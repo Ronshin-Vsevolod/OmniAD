@@ -200,14 +200,18 @@ class IncrementalLearningMixin(ABC):
     """
 
     @abstractmethod
-    def _partial_fit_backend(self, x: Any, y: Any | None = None) -> None:
+    def _partial_fit_backend(self, prepared: Any, y: Any | None = None) -> None:
         """
-        Update model state using a single validated sample.
+        Update model state using a prepared streaming observation.
+
+        BaseDetector owns validation, preparation and score-before-learn
+        ordering. This hook only performs learning.
 
         Parameters
         ----------
-        x : Any
-            A single validated sample, shape (1, n_features).
+        prepared : Any
+            Result of BaseDetector._prepare_partial_fit(). By default,
+            a validated sample with shape (1, n_features).
         y : Any | None, optional
             Target value, ignored for unsupervised methods.
         """

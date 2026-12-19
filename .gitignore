@@ -116,6 +116,11 @@ local/
 data/
 !data/.gitkeep
 
+# benchmarks/data is also a Python package; track source, not dataset files.
+!/benchmarks/data/
+/benchmarks/data/*
+!/benchmarks/data/*.py
+
 # Serialized models (TDD Architecture: ZIP containers)
 *.zip
 
@@ -130,3 +135,6 @@ logs/
 
 # Profiling data
 *.prof
+
+# Generated benchmark runs (resolved configuration and raw measurements)
+/results/

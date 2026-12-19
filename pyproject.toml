@@ -14,6 +14,9 @@ dependencies = [
     "joblib>=1.1",
 ]
 
+[project.scripts]
+omniad-bench = "benchmarks.cli:main"
+
 [tool.ruff]
 line-length = 88
 target-version = "py39"
@@ -44,6 +47,25 @@ namespace_packages = true
 explicit_package_bases = true
 mypy_path = "."
 
+# Optional PyTorch installed under newer Python versions may contain syntax
+# unavailable at our Python 3.9 target. Check our callers, not its internals.
+[[tool.mypy.overrides]]
+module = ["torch", "torch.*"]
+follow_imports = "skip"
+
+# Keep the same external-backend typing boundary with or without extras.
+# Optional imports and untyped third-party factories are runtime contracts.
+# OmniAD's own adapters remain subject to strict checking.
+[[tool.mypy.overrides]]
+module = ["river", "river.*", "transformers", "transformers.*"]
+follow_imports = "skip"
+
+# Benchmark schemas rely on Pydantic's typed models and validators.
+# Keep that contract visible even when callers skip other external imports.
+[[tool.mypy.overrides]]
+module = ["pydantic", "pydantic.*"]
+follow_imports = "normal"
+
 [[tool.mypy.overrides]]
 module = "tests.*"
 disallow_untyped_defs = false
@@ -63,7 +85,17 @@ markers = [
 ]
 
 [project.optional-dependencies]
+benchmarks = [
+    "PyYAML>=6.0,<7",
+    # 2.14+ dropped Python 3.9; mypy targets Python 3.9.
+    "pydantic>=2.10,<2.14",
+    # Pydantic evaluates postponed PEP 604 annotations at runtime on Python 3.9.
+    "eval-type-backport>=0.2.0; python_version < '3.10'",
+]
+
 dev = [
+    "omniad[benchmarks]",
+    "types-PyYAML>=6.0",
     "pytest>=7.0",
     "mypy>=1.0",
     "ruff>=0.1",
@@ -99,8 +131,13 @@ streaming = [
 ]
 
 all = [
-    "omniad[deep,text,graph,viz,streaming]"
+    "omniad[deep,text,graph,viz,streaming,benchmarks]"
 ]
 
 [tool.setuptools.packages.find]
-include = ["omniad*"]
+include = ["omniad*", "benchmarks*"]
+
+[tool.setuptools.package-data]
+benchmarks = [
+    "example_suite.yaml", "isolation_forest_control.yaml", "gpu_suite.yaml", "suites/*.yaml"
+]

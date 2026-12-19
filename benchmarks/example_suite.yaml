@@ -1,0 +1,49 @@
+# Static example. Provider paths are illustrative placeholders.
+# validate/plan do not import providers or run models.
+schema: omniad-bench/v1
+suite: example-pipelines
+max_scenarios: 10
+
+measurement_profiles:
+  local:
+    extends: quick
+    trials_per_worker: 2
+
+scenarios:
+  - name: anomaly-detection
+    description: Independent full-pipeline comparison
+    dataset:
+      provider: example_project.data:load_case
+      params:
+        dataset: tiny-example
+        seed: 42
+    subjects:
+      reference:
+        provider: example_project.native:make_model
+        params: {seed: 42}
+      candidate:
+        provider: example_project.omniad:make_model
+        params: {seed: 42}
+    workload:
+      provider: example_project.workloads:batch_detection
+      params:
+        batch_size: 16
+      phases:
+        fit:
+          state: fresh_trial
+          measure: true
+        predict:
+          state: reuse_fitted_readonly
+          measure: true
+    compare:
+      provider: example_project.comparators:labels_equal
+      on_failure: invalidate_comparison
+    metrics:
+      - elapsed_time
+    matrix:
+      parameters:
+        workload.params.batch_size: [16, 64]
+      max_scenarios: 2
+    measurement: local
+    results:
+      retain_raw: true

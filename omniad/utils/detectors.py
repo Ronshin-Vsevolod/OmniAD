@@ -22,6 +22,10 @@ def register_tabular_detector(name: str) -> None:
 
     The algorithm must already be registered in omniad.registry
     and must accept 2D numpy input (n_samples, n_features).
+    Its fit() and predict_score() must preserve the numerical values of
+    the input representation; adapters must isolate any in-place backend
+    transformations. BaseRepresentationAdapter reuses that representation
+    for calibration.
 
     Parameters
     ----------

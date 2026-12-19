@@ -56,3 +56,40 @@ def test_torch_runtime_state_is_not_duplicated_in_wrapper_state(tmp_path) -> Non
     assert "model" not in state
     assert "device" not in state
     assert "_generator" not in state
+
+
+@pytest.mark.parametrize("strategy", [None, 0.5, "quantile"])
+def test_fit_scores_only_for_calibration(monkeypatch, strategy) -> None:
+    model = _LinearAdapter(
+        threshold_strategy=strategy,
+        epochs=1,
+        random_state=42,
+        device="cpu",
+    )
+    reference = _LinearAdapter(
+        threshold_strategy="quantile",
+        epochs=1,
+        random_state=42,
+        device="cpu",
+    )
+    reference.fit(X)
+    calls = []
+    original = model.predict_score
+
+    def counting(X):
+        calls.append(len(X))
+        return original(X)
+
+    monkeypatch.setattr(model, "predict_score", counting)
+    model.fit(X)
+
+    assert calls == ([len(X)] if strategy == "quantile" else [])
+    assert model._cached_train_scores is None
+    assert model.model is not None
+    assert reference.model is not None
+    assert not model.model.training
+    threshold = reference.threshold_ if strategy == "quantile" else strategy
+    assert model.threshold_ == threshold
+    for name, value in model.model.state_dict().items():
+        torch.testing.assert_close(value, reference.model.state_dict()[name])
+    np.testing.assert_allclose(model.predict_score(X), reference.predict_score(X))

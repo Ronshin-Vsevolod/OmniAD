@@ -19,4 +19,8 @@ repos:
     rev: v1.7.0
     hooks:
       - id: mypy
-        additional_dependencies: [numpy, types-setuptools]
+        additional_dependencies:
+          - numpy
+          - types-setuptools
+          - types-PyYAML>=6.0
+          - pydantic>=2.10,<2.14

@@ -1,0 +1,55 @@
+# Independent complete user-facing pipelines; pilot timing, not publication evidence.
+schema: omniad-bench/v1
+suite: text-detection
+measurement_profiles:
+  pilot:
+    extends: quick
+    min_batch_seconds: 0.0001
+    max_case_duration_seconds: 300
+scenarios:
+  - name: tfidf-log-anomalies
+    device: cpu
+    dataset:
+      provider: benchmarks.providers.datasets:load_text
+      params: {n_samples: 500, seed: 42}
+    subjects:
+      reference:
+        provider: benchmarks.providers.native_subjects:create_cpu_embedding_pipeline
+        params:
+          seed: &seed 42
+          representation:
+            constructor: benchmarks.providers.native.sklearn:NativeTfidfEmbedding
+            params:
+              max_features: &max_features 1000
+          detector:
+            constructor: benchmarks.providers.native.sklearn:NativeIsolationForest
+            params:
+              n_estimators: &trees 100
+              n_jobs: &jobs 1
+              contamination: &contamination 0.1
+              threshold_strategy: &threshold quantile
+      candidate:
+        provider: benchmarks.providers.subjects:create_omniad_cpu
+        params:
+          algorithm: TfidfDetector
+          seed: *seed
+          model_params:
+            max_features: *max_features
+            detector: IsolationForest
+            contamination: *contamination
+            threshold_strategy: *threshold
+            detector_kwargs:
+              n_estimators: *trees
+              n_jobs: *jobs
+    workload:
+      provider: benchmarks.providers.workloads:BatchDetectionWorkload
+      phases:
+        fit:
+          state: fresh_trial
+        predict:
+          state: fresh_trial
+    compare:
+      provider: benchmarks.providers.comparators:compare_labels
+      on_failure: invalidate_comparison
+    metrics: [elapsed_time]
+    measurement: pilot

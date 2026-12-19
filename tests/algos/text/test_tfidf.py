@@ -28,6 +28,38 @@ def test_tfidf_parity_with_manual_pipeline(text_dataset) -> None:
     np.testing.assert_allclose(model.predict_score(test), manual_scores, rtol=1e-5)
 
 
+def test_tfidf_fit_reuses_sparse_representation(text_dataset, monkeypatch) -> None:
+    train, _, _ = text_dataset
+    model = get_detector(
+        "TfidfDetector",
+        random_state=42,
+        threshold_strategy="quantile",
+        detector_kwargs={
+            "threshold_strategy": "sigma3",
+            "n_estimators": 8,
+            "n_jobs": 1,
+        },
+    )
+    calls = []
+    original_transform = model._transform_representation
+
+    def counting(X):
+        calls.append(len(X))
+        return original_transform(X)
+
+    monkeypatch.setattr(model, "_transform_representation", counting)
+    model.fit(train)
+    assert calls == []
+
+    scores = model.predict_score(train)
+    assert calls == [len(train)]
+    assert model.threshold_ == pytest.approx(np.quantile(scores, 0.9), abs=1e-7)
+    assert model._detector.threshold_ == pytest.approx(
+        scores.mean() + 3 * scores.std(), abs=1e-7
+    )
+    assert model._cached_train_scores is None
+
+
 def test_tfidf_param_injection(text_dataset) -> None:
     """B. Injection."""
     train, _, _ = text_dataset

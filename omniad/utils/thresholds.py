@@ -32,6 +32,11 @@ class ThresholdStrategy(ABC):
     See get_available_thresholds(streaming=True) / _supports_streaming().
     """
 
+    @classmethod
+    def supports_streaming(cls) -> bool:
+        """Declare online update support using the existing structural contract."""
+        return cls.update is not ThresholdStrategy.update
+
     @abstractmethod
     def fit(self, scores: npt.NDArray[Any], contamination: float) -> float:
         """
@@ -221,7 +226,9 @@ def register_threshold(
     ...     return float(np.median(scores) * 2)
     >>> register_threshold("double_median", double_median)
     """
-    if isinstance(strategy, type) and issubclass(strategy, ThresholdStrategy):
+    if isinstance(strategy, type):
+        if not issubclass(strategy, ThresholdStrategy):
+            raise TypeError("Threshold strategy classes must inherit ThresholdStrategy")
         _THRESHOLD_REGISTRY[name] = strategy
     elif callable(strategy):
         _THRESHOLD_REGISTRY[name] = lambda: FunctionThresholdStrategy(strategy)
@@ -255,7 +262,7 @@ def _supports_streaming(name: str) -> bool:
     """
     factory = _THRESHOLD_REGISTRY[name]
     if isinstance(factory, type) and issubclass(factory, ThresholdStrategy):
-        return factory.update is not ThresholdStrategy.update
+        return factory.supports_streaming()
     return False  # raw functions wrapped via FunctionThresholdStrategy
     # are never streaming-capable
 
@@ -277,7 +284,11 @@ def resolve_threshold(
     """
     if isinstance(strategy, ThresholdStrategy):
         return strategy
-    if isinstance(strategy, type) and issubclass(strategy, ThresholdStrategy):
+    if isinstance(strategy, type):
+        if not issubclass(strategy, ThresholdStrategy):
+            raise ConfigError(
+                "Threshold strategy classes must inherit ThresholdStrategy"
+            )
         return strategy()
     if isinstance(strategy, str):
         if strategy not in _THRESHOLD_REGISTRY:

@@ -1,0 +1,39 @@
+# Independent complete user-facing pipelines; pilot timing, not publication evidence.
+schema: omniad-bench/v1
+suite: tabular-detection
+measurement_profiles:
+  pilot:
+    extends: quick
+    min_batch_seconds: 0.0001
+    max_case_duration_seconds: 300
+scenarios:
+  - name: isolation-forest
+    device: cpu
+    dataset:
+      provider: benchmarks.providers.datasets:load_tabular
+      params: {n_samples: 5000, n_features: 20, seed: 42}
+    subjects:
+      reference:
+        provider: benchmarks.providers.native_subjects:create_native_cpu
+        params:
+          seed: &seed 42
+          constructor: benchmarks.providers.native.sklearn:NativeIsolationForest
+          model_params: &model {n_estimators: 100, n_jobs: 1, contamination: 0.1, threshold_strategy: quantile}
+      candidate:
+        provider: benchmarks.providers.subjects:create_omniad_cpu
+        params:
+          algorithm: IsolationForest
+          seed: *seed
+          model_params: *model
+    workload:
+      provider: benchmarks.providers.workloads:BatchDetectionWorkload
+      phases:
+        fit:
+          state: fresh_trial
+        predict:
+          state: fresh_trial
+    compare:
+      provider: benchmarks.providers.comparators:compare_labels
+      on_failure: invalidate_comparison
+    metrics: [elapsed_time]
+    measurement: pilot

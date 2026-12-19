@@ -1,0 +1,62 @@
+# Independent complete user-facing pipelines; pilot timing, not publication evidence.
+schema: omniad-bench/v1
+suite: bert-detection
+measurement_profiles:
+  pilot:
+    extends: quick
+    min_batch_seconds: 0.0001
+    max_case_duration_seconds: 1800
+scenarios:
+  - name: bert-log-anomalies
+    device: cpu
+    description: BERT representation on selected device; Isolation Forest on CPU.
+    dataset:
+      provider: benchmarks.providers.datasets:load_text
+      params: {n_samples: 60, seed: 42}
+    subjects:
+      reference:
+        provider: benchmarks.providers.native_subjects:create_torch_embedding_pipeline
+        params:
+          seed: &seed 42
+          representation:
+            constructor: benchmarks.providers.native.bert:NativeBertEmbedding
+            params:
+              model_name: &model_name google-bert/bert-base-uncased
+              batch_size: &batch_size 8
+              max_length: &max_length 64
+          detector:
+            constructor: benchmarks.providers.native.sklearn:NativeIsolationForest
+            params:
+              n_estimators: &trees 32
+              n_jobs: &jobs 1
+              contamination: &contamination 0.1
+              threshold_strategy: &threshold quantile
+      candidate:
+        provider: benchmarks.providers.subjects:create_omniad_torch
+        params:
+          algorithm: BertDetector
+          seed: *seed
+          model_params:
+            model_name: *model_name
+            batch_size: *batch_size
+            max_length: *max_length
+            pooling: cls
+            chunking_strategy: null
+            detector: IsolationForest
+            contamination: *contamination
+            threshold_strategy: *threshold
+            detector_kwargs:
+              n_estimators: *trees
+              n_jobs: *jobs
+    workload:
+      provider: benchmarks.providers.workloads:TorchBatchDetectionWorkload
+      phases:
+        fit:
+          state: fresh_trial
+        predict:
+          state: fresh_trial
+    compare:
+      provider: benchmarks.providers.comparators:compare_labels
+      on_failure: invalidate_comparison
+    metrics: [elapsed_time]
+    measurement: pilot

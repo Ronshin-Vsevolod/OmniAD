@@ -72,7 +72,8 @@ class BaseSklearnAdapter(BaseDetector):
         self._backend_model = self._backend_cls(**init_params)
         self._backend_model.fit(X, y)
 
-        self._cached_train_scores = self.predict_score(X)
+        if self._requires_training_scores():
+            self._cached_train_scores = self.predict_score(X)
 
         logger.debug("Backend fitted: %s", self._backend_cls.__name__)
 

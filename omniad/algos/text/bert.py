@@ -114,7 +114,7 @@ class BertDetectorAdapter(BaseCompositionAdapter, BaseTransformersAdapter):
     def _to_vectors(self, X: Any) -> Any:
         """Validate raw text and return its transformer embedding."""
         X = self._validate(X)
-        return self._embed(X)
+        return self._transform_representation(X)
 
     @classmethod
     def get_capabilities(cls) -> set[str]:
@@ -126,11 +126,9 @@ class BertDetectorAdapter(BaseCompositionAdapter, BaseTransformersAdapter):
 
     # --- Detection on Embeddings ---
 
-    def _fit_on_embeddings(self, embeddings: npt.NDArray[Any], y: Any = None) -> None:
+    def _fit_on_representation(self, Z: Any, y: Any | None = None) -> None:
         """Fit anomaly detector on BERT embeddings."""
-        logger.debug(
-            "Embeddings shape: %s, detector: %s", embeddings.shape, self.detector
-        )
+        logger.debug("Embeddings shape: %s, detector: %s", Z.shape, self.detector)
 
         self._detector = build_detector(
             name=self.detector,
@@ -139,11 +137,11 @@ class BertDetectorAdapter(BaseCompositionAdapter, BaseTransformersAdapter):
             random_state=self.random_state,
             **(self.detector_kwargs or {}),
         )
-        self._detector.fit(embeddings)
+        self._detector.fit(Z)
 
-    def _score_embeddings(self, embeddings: npt.NDArray[Any]) -> npt.NDArray[Any]:
+    def _score_representation(self, Z: Any) -> npt.NDArray[Any]:
         """Score embeddings. OmniAD detector handles convention."""
-        return cast(npt.NDArray[Any], self._detector.predict_score(embeddings))
+        return cast(npt.NDArray[Any], self._detector.predict_score(Z))
 
     # --- Serialization ---
 

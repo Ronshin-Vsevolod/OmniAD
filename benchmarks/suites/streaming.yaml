@@ -1,0 +1,41 @@
+# Independent complete user-facing pipelines; pilot timing, not publication evidence.
+schema: omniad-bench/v1
+suite: streaming-detection
+measurement_profiles:
+  pilot:
+    extends: quick
+    min_batch_seconds: 0.0001
+    max_case_duration_seconds: 300
+scenarios:
+  - name: half-space-trees-stream
+    device: cpu
+    dataset:
+      provider: benchmarks.providers.datasets:load_stream
+      params: {n_samples: 1200, n_features: 5, seed: 42}
+    subjects:
+      reference:
+        provider: benchmarks.providers.native_subjects:create_native_cpu
+        params:
+          seed: &seed 42
+          constructor: benchmarks.providers.native.river:NativeHalfSpaceTrees
+          model_params: &model {n_trees: 10, window_size: 100, contamination: 0.1, threshold_strategy: ewma}
+      candidate:
+        provider: benchmarks.providers.subjects:create_omniad_cpu
+        params:
+          algorithm: HalfSpaceTrees
+          seed: *seed
+          model_params: *model
+    workload:
+      provider: benchmarks.providers.workloads:StreamingDetectionWorkload
+      phases:
+        fit:
+          state: fresh_trial
+        predict:
+          state: fresh_trial
+        stream:
+          state: fresh_trial
+    compare:
+      provider: benchmarks.providers.comparators:compare_labels
+      on_failure: invalidate_comparison
+    metrics: [elapsed_time]
+    measurement: pilot

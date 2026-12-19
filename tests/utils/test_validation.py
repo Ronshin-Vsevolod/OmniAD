@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 
+import omniad.utils.validation as validation
 from omniad.core.exceptions import DataFormatError
 from omniad.utils.validation import (
     register_validation_rule,
@@ -251,7 +252,9 @@ def test_validate_input_applies_rules_in_registry_order_not_set_order() -> None:
     assert result.shape == (3, 1)
 
 
-def test_register_validation_rule_runs_and_is_positioned_after_target() -> None:
+def test_register_validation_rule_runs_and_is_positioned_after_target(
+    isolated_registry,
+) -> None:
     calls = []
 
     def _record_and_pass(X: np.ndarray) -> np.ndarray:
@@ -264,6 +267,168 @@ def test_register_validation_rule_runs_and_is_positioned_after_target() -> None:
 
     assert calls == [(3,)]  # ran after to_numpy, before require_2d's reshape
     assert result.shape == (3, 1)
+
+
+# --- prepared plans ---
+
+
+@pytest.fixture
+def isolated_registry(monkeypatch):
+    """Keep temporary rule registrations and plans local to each test."""
+    monkeypatch.setattr(
+        validation, "_VALIDATION_REGISTRY", validation._VALIDATION_REGISTRY.copy()
+    )
+    monkeypatch.setattr(validation, "_VALIDATION_ORDER", validation._VALIDATION_ORDER)
+    validation._resolve_validation_plan.cache_clear()
+    yield
+    validation._resolve_validation_plan.cache_clear()
+
+
+def test_validation_plan_reused_but_data_validated_every_time(isolated_registry):
+    calls = []
+
+    def record(X):
+        calls.append(X)
+        return X
+
+    register_validation_rule("record_plan_test", record, after="to_numpy")
+    X = np.ones((1, 2))
+    Y = np.zeros((1, 2))
+    first = {"record_plan_test", "to_numpy", "reject_nan"}
+    second = {"reject_nan", "record_plan_test", "to_numpy"}
+    assert validate_input(X, first) is X
+    assert validate_input(Y, second) is Y
+    info = validation._resolve_validation_plan.cache_info()
+    assert (info.misses, info.hits, info.currsize) == (1, 1, 1)
+    assert calls[0] is X and calls[1] is Y
+    Y[0, 0] = np.nan
+    with pytest.raises(DataFormatError):
+        validate_input(Y, second)
+
+
+def test_validation_plan_uses_current_rule_set(isolated_registry):
+    X = np.ones((1, 2))
+    rules = {"to_numpy"}
+    assert validate_input(X, rules) is X
+    rules.add("require_float32")
+    assert validate_input(X, rules).dtype == np.float32
+    rules.remove("require_float32")
+    assert validate_input(X, rules) is X
+    assert validate_input(X, set()) is X
+
+
+def test_validation_plan_registration_and_replacement(isolated_registry):
+    calls = []
+
+    def first(X):
+        calls.append("first")
+        return X + 1
+
+    def second(X):
+        calls.append("second")
+        return X * 2
+
+    rules = {"to_numpy", "plan_first", "plan_second"}
+    with pytest.raises(ValueError, match="Unknown validation rules"):
+        validate_input([1], rules)
+    register_validation_rule("plan_first", first, after="to_numpy")
+    register_validation_rule("plan_second", second, after="plan_first")
+    np.testing.assert_array_equal(validate_input([1], rules), [4])
+    assert calls == ["first", "second"]
+
+    calls.clear()
+
+    def replacement(X):
+        calls.append("replacement")
+        return X + 10
+
+    register_validation_rule("plan_first", replacement)
+    np.testing.assert_array_equal(validate_input([1], rules), [22])
+    assert calls == ["replacement", "second"]
+
+    calls.clear()
+    register_validation_rule("plan_first", replacement, after="plan_second")
+    np.testing.assert_array_equal(validate_input([1], rules), [12])
+    assert calls == ["second", "replacement"]
+
+    calls.clear()
+    register_validation_rule("plan_first", replacement, after="plan_first")
+    np.testing.assert_array_equal(validate_input([1], rules), [12])
+    assert calls == ["second", "replacement"]
+
+
+def test_plan_follows_type_changes_between_rules(isolated_registry):
+    register_validation_rule("make_sparse_test", sp.csr_matrix, after="to_numpy")
+    rules = {"to_numpy", "make_sparse_test", "reject_nan"}
+    for value in (1.0, np.nan):
+        X = np.array([[value]])
+        if np.isfinite(value):
+            result = validate_input(X, rules)
+            assert sp.issparse(result)
+            np.testing.assert_array_equal(result.toarray(), X)
+        else:
+            with pytest.raises(DataFormatError):
+                validate_input(X, rules)
+
+    with pytest.raises(DataFormatError, match="Sparse matrix"):
+        validate_input(np.ones((1, 1)), rules | {"reject_sparse"})
+
+
+@pytest.mark.parametrize("dtype", [np.int64, np.float32, np.float64])
+def test_to_numpy_preserves_ndarray_identity(dtype):
+    X = np.ones((2, 3), dtype=dtype)
+    assert validate_input(X, {"to_numpy"}) is X
+
+
+@pytest.mark.parametrize("factory", [sp.csr_matrix, sp.csc_matrix])
+def test_to_numpy_preserves_sparse_identity(factory):
+    X = factory(np.eye(2))
+    assert validate_input(X, {"to_numpy"}) is X
+
+
+def test_existing_detector_uses_replaced_rule(isolated_registry) -> None:
+    from tests.doubles import DummyStreamingDetector
+
+    class Detector(DummyStreamingDetector):
+        @classmethod
+        def get_validation_rules(cls) -> set[str]:
+            return super().get_validation_rules() | {"live_plan_rule"}
+
+    X = np.arange(12, dtype=float).reshape(4, 3)
+    register_validation_rule("live_plan_rule", lambda X: X)
+    model = Detector(threshold_strategy=0.5).fit(X)
+    model.predict(X)
+    model.partial_fit(X[0])
+    center_before = model._center.copy()
+    threshold_before = model.threshold_
+
+    def reject(X):
+        raise DataFormatError("replacement rule")
+
+    register_validation_rule("live_plan_rule", reject)
+    with pytest.raises(DataFormatError, match="replacement rule"):
+        model.predict(X)
+    with pytest.raises(DataFormatError, match="replacement rule"):
+        model.partial_fit(X[0])
+    with pytest.raises(DataFormatError, match="replacement rule"):
+        Detector(threshold_strategy=0.5).fit(X)
+    np.testing.assert_array_equal(model._center, center_before)
+    assert model.threshold_ == threshold_before
+
+
+def test_validation_plan_cache_is_bounded(isolated_registry):
+    names = []
+    for i in range(8):
+        name = f"plan_cache_rule_{i}"
+        register_validation_rule(name, lambda X: X)
+        names.append(name)
+    X = np.ones(1)
+    for mask in range(256):
+        rules = {name for i, name in enumerate(names) if mask & (1 << i)}
+        assert validate_input(X, rules) is X
+    info = validation._resolve_validation_plan.cache_info()
+    assert info.maxsize == 128
+    assert info.currsize == 128
 
 
 # --- shortcuts ---

@@ -132,6 +132,10 @@ def test_get_available_thresholds_streaming_filter() -> None:
     assert "ewma" in streaming
     assert "quantile" in batch_only
     assert not set(streaming) & set(batch_only)
+    for name in streaming:
+        assert resolve_threshold(name).supports_streaming()
+    for name in batch_only:
+        assert not resolve_threshold(name).supports_streaming()
 
 
 def test_resolve_threshold_dispatches_every_supported_input_kind() -> None:
@@ -145,6 +149,16 @@ def test_resolve_threshold_dispatches_every_supported_input_kind() -> None:
 def test_resolve_threshold_unknown_name_raises() -> None:
     with pytest.raises(ConfigError):
         resolve_threshold("not_a_real_strategy")
+
+
+def test_threshold_class_must_implement_strategy_contract() -> None:
+    class InvalidStrategy:
+        pass
+
+    with pytest.raises(TypeError, match="inherit ThresholdStrategy"):
+        register_threshold("invalid_class", InvalidStrategy)  # type: ignore[arg-type]
+    with pytest.raises(ConfigError, match="inherit ThresholdStrategy"):
+        resolve_threshold(InvalidStrategy)  # type: ignore[arg-type]
 
 
 def test_register_custom_function_threshold_and_reverse_lookup() -> None:
@@ -166,3 +180,6 @@ def test_register_custom_class_threshold_supports_streaming() -> None:
 
     register_threshold("always_ten_test", AlwaysTen)
     assert "always_ten_test" in get_available_thresholds(streaming=True)
+    assert AlwaysTen.supports_streaming()
+    assert AlwaysTen().supports_streaming()
+    assert not resolve_threshold(lambda s, c: 1.0).supports_streaming()

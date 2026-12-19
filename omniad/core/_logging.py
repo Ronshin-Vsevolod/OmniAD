@@ -30,11 +30,9 @@ _LEVEL_MAP = {
     "info": logging.INFO,
     "warning": logging.WARNING,
     "error": logging.ERROR,
-    0: logging.WARNING,  # verbose=0
-    1: logging.INFO,  # verbose=1
+    0: logging.WARNING,  # verbose=0 or False
+    1: logging.INFO,  # verbose=1 or True
     2: logging.DEBUG,  # verbose=2
-    False: logging.WARNING,
-    True: logging.INFO,
 }
 
 _FORMAT = "%(asctime)s [%(name)s] %(levelname)s: %(message)s"

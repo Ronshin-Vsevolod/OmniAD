@@ -1,0 +1,138 @@
+# CUDA pilot; same mathematical tasks as the corresponding CPU suites.
+schema: omniad-bench/v1
+suite: cuda-detection
+measurement_profiles:
+  pilot:
+    extends: quick
+    min_batch_seconds: 0.0001
+    max_case_duration_seconds: 1800
+scenarios:
+  - name: lstm-window-reconstruction-cuda
+    device: cuda:0
+    dataset:
+      provider: benchmarks.providers.datasets:load_timeseries
+      params: {n_samples: 300, n_features: 3, seed: 42}
+    subjects:
+      reference:
+        provider: benchmarks.providers.native_subjects:create_native_torch
+        params:
+          seed: &timeseries_seed 42
+          constructor: benchmarks.providers.native.torch:NativeLSTM
+          model_params: &timeseries_model
+            window_size: &timeseries_window 10
+            hidden_dim: 8
+            epochs: 1
+            batch_size: 32
+            learning_rate: 0.001
+            contamination: 0.1
+            score_metric: mse
+            threshold_strategy: quantile
+      candidate:
+        provider: benchmarks.providers.subjects:create_omniad_torch
+        params:
+          algorithm: LSTM
+          seed: *timeseries_seed
+          model_params: *timeseries_model
+    workload:
+      provider: benchmarks.providers.workloads:TorchReconstructionWorkload
+      params: {window_size: *timeseries_window}
+      phases:
+        fit:
+          state: fresh_trial
+        predict:
+          state: reuse_fitted_readonly
+    compare:
+      provider: benchmarks.providers.comparators:compare_labels
+      on_failure: invalidate_comparison
+    metrics: [elapsed_time]
+    measurement: pilot
+  - name: conv-autoencoder-images-cuda
+    device: cuda:0
+    dataset:
+      provider: benchmarks.providers.datasets:load_images
+      params: {n_samples: 64, channels: 1, height: 32, width: 32, seed: 42}
+    subjects:
+      reference:
+        provider: benchmarks.providers.native_subjects:create_native_torch
+        params:
+          seed: &cv_seed 42
+          constructor: benchmarks.providers.native.torch:NativeConvAutoencoder
+          model_params: &cv_model
+            hidden_dim: 8
+            epochs: 1
+            batch_size: 16
+            learning_rate: 0.001
+            contamination: 0.1
+            score_metric: mse
+            threshold_strategy: quantile
+      candidate:
+        provider: benchmarks.providers.subjects:create_omniad_torch
+        params:
+          algorithm: ConvAutoencoder
+          seed: *cv_seed
+          model_params: *cv_model
+    workload:
+      provider: benchmarks.providers.workloads:TorchReconstructionWorkload
+      phases:
+        fit:
+          state: fresh_trial
+        predict:
+          state: reuse_fitted_readonly
+    compare:
+      provider: benchmarks.providers.comparators:compare_labels
+      on_failure: invalidate_comparison
+    metrics: [elapsed_time]
+    measurement: pilot
+  - name: bert-log-anomalies-cuda
+    device: cuda:0
+    description: BERT representation on selected device; Isolation Forest on CPU.
+    dataset:
+      provider: benchmarks.providers.datasets:load_text
+      params: {n_samples: 60, seed: 42}
+    subjects:
+      reference:
+        provider: benchmarks.providers.native_subjects:create_torch_embedding_pipeline
+        params:
+          seed: &bert_seed 42
+          representation:
+            constructor: benchmarks.providers.native.bert:NativeBertEmbedding
+            params:
+              model_name: &bert_model_name google-bert/bert-base-uncased
+              batch_size: &bert_batch_size 8
+              max_length: &bert_max_length 64
+          detector:
+            constructor: benchmarks.providers.native.sklearn:NativeIsolationForest
+            params:
+              n_estimators: &bert_trees 32
+              n_jobs: &bert_jobs 1
+              contamination: &bert_contamination 0.1
+              threshold_strategy: &bert_threshold quantile
+      candidate:
+        provider: benchmarks.providers.subjects:create_omniad_torch
+        params:
+          algorithm: BertDetector
+          seed: *bert_seed
+          model_params:
+            model_name: *bert_model_name
+            batch_size: *bert_batch_size
+            max_length: *bert_max_length
+            pooling: cls
+            chunking_strategy: null
+            detector: IsolationForest
+            contamination: *bert_contamination
+            threshold_strategy: *bert_threshold
+            detector_kwargs:
+              n_estimators: *bert_trees
+              n_jobs: *bert_jobs
+    workload:
+      provider: benchmarks.providers.workloads:TorchBatchDetectionWorkload
+      phases:
+        fit:
+          state: fresh_trial
+        predict:
+          state: fresh_trial
+    compare:
+      provider: benchmarks.providers.comparators:compare_labels
+      on_failure: invalidate_comparison
+    metrics: [elapsed_time]
+    measurement: pilot

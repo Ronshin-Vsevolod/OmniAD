@@ -2,15 +2,11 @@ from __future__ import annotations
 
 from typing import Any
 
+import matplotlib.pyplot as plt
 import numpy as np
 import numpy.typing as npt
 
-from omniad.viz.utils import _check_viz_deps, _save_or_show
-
-try:
-    import matplotlib.pyplot as plt
-except ImportError:
-    pass
+from omniad.viz.utils import _save_or_show
 
 
 def _find_anomaly_intervals(mask: npt.NDArray[Any]) -> list[tuple[int, int]]:
@@ -65,8 +61,6 @@ def plot_timeseries_anomalies(
     save_path : str, optional
         Path to save the figure. If None, shows interactively.
     """
-    _check_viz_deps()
-
     # We visualize only the first feature if data is multivariate
     if X.ndim > 1:
         X_plot = X[:, 0]

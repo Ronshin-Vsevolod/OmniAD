@@ -95,22 +95,36 @@ class BaseDetector(ABC):
         self : object
             Fitted estimator.
         """
-        _ensure_verbose_handler(self.verbose)
+        # Training scores belong to this fit only, including failed fits.
+        self._cached_train_scores = None
+        try:
+            _ensure_verbose_handler(self.verbose)
 
-        X = self._validate(X)
+            X = self._validate(X)
 
-        self._set_seed()
+            self._set_seed()
 
-        with log_phase(logger, "fit") as ctx:
-            with backend_boundary(self.__class__.__name__, phase="fit"):
-                self._fit_backend(X, y)
+            with log_phase(logger, "fit") as ctx:
+                with backend_boundary(self.__class__.__name__, phase="fit"):
+                    self._fit_backend(X, y)
 
-            self._calibrate_threshold(X)
-            if self.threshold_ is not None:
-                ctx["threshold"] = f"{self.threshold_:.6f}"
+                self._calibrate_threshold(X)
+                if self.threshold_ is not None:
+                    ctx["threshold"] = f"{self.threshold_:.6f}"
 
-        self._is_fitted = True
-        return self
+            self._is_fitted = True
+            return self
+        finally:
+            self._cached_train_scores = None
+
+    def _requires_training_scores(self) -> bool:
+        """Whether the configured threshold must be estimated from scores.
+
+        Used by adapters that collect scores solely for fit-time calibration.
+        Disabled and fixed numeric thresholds need no training scores.
+        """
+        strategy = self.threshold_strategy
+        return strategy is not None and not isinstance(strategy, (int, float))
 
     def _calibrate_threshold(self, X: Any) -> None:
         """
@@ -149,6 +163,10 @@ class BaseDetector(ABC):
     def _fit_backend(self, X: Any, y: Any | None = None) -> None:
         """
         Actual implementation of the fitting process for the backend model.
+
+        Adapters may supply `_cached_train_scores` for this fit's calibration
+        instead of a second predict_score(X) call, provided the scores follow
+        the adapter's calibration semantics. The base owns cache cleanup.
         """
         pass
 
@@ -229,11 +247,11 @@ class BaseDetector(ABC):
         """
         Incrementally update the model with a single streaming sample.
 
-        Requires the concrete class to explicitly implement
-        `IncrementalLearningMixin` (e.g. `class LSTMAdapter(BaseTorchAdapter,
-        IncrementalLearningMixin)`), and `fit()` to have been called at
-        least once — cold-start (streaming before any fit()) is not
-        supported.
+        Requires IncrementalLearningMixin and a prior fit().
+        Validate and prepare the observation once, score it before learning
+        if an online threshold is active, then update the model and threshold.
+        Batch-only threshold strategies are rejected before learning.
+        Fixed or disabled thresholds do not require a score.
 
         Parameters
         ----------
@@ -264,43 +282,53 @@ class BaseDetector(ABC):
                 f"partial_fit() can be used."
             )
 
+        engine = self._threshold_engine
+        if engine is not None and not engine.supports_streaming():
+            raise CapabilityError(
+                f"'{type(engine).__name__}' is a batch-only threshold strategy "
+                "and cannot be used with partial_fit()."
+            )
+
         x_valid = self._validate_single(x)
 
-        score = self._score_for_partial_fit(x_valid)
-
         with backend_boundary(self.__class__.__name__, phase="partial_fit"):
-            self._partial_fit_backend(x_valid, y)
+            prepared = self._prepare_partial_fit(x_valid)
+            if engine is not None:
+                with backend_boundary(self.__class__.__name__, phase="predict_score"):
+                    score = self._score_for_partial_fit(prepared)
 
-        if self._threshold_engine is not None:
-            self.threshold_ = self._threshold_engine.update(score, self.contamination)
+            self._partial_fit_backend(prepared, y)
+
+        if engine is not None:
+            self.threshold_ = engine.update(score, self.contamination)
 
         return self
 
-    def _score_for_partial_fit(self, x_valid: Any) -> float:
+    def _prepare_partial_fit(self, x_valid: Any) -> Any:
+        """Prepare one validated observation for both scoring and learning.
+
+        The default keeps the validated input unchanged. Override when a
+        backend requires a separate representation. Do not update model
+        state here or retain the prepared observation between calls.
         """
-        Compute the anomaly score of an incoming sample for the
-        test-then-train threshold update in partial_fit().
+        return x_valid
 
-        Default: delegates to predict_score(x_valid) — correct for
-        detectors whose score is a pure function of a single row
-        (tabular streaming). Override for algorithms whose score
-        depends on additional state beyond the row itself (e.g.
-        windowed time-series models, where scoring requires the
-        buffered context) — see LSTMAdapter._score_for_partial_fit.
+    def _score_for_partial_fit(self, prepared: Any) -> float:
+        """Score a prepared observation before learning, without mutating it.
 
-        Parameters
-        ----------
-        x_valid : Any
-            A single, already-validated sample.
-
-        Returns
-        -------
-        score : float
+        The default uses the batch backend on one validated sample, without
+        repeating public validation. Override if the prepared format or
+        contextual scoring differs from the batch backend's contract.
         """
-        return float(self.predict_score(x_valid)[0])
+        return float(self._predict_score_backend(prepared)[0])
 
     def _validate_single(self, x: Any) -> Any:
-        """Validate a single streaming sample using this detector's rules."""
+        """Fully validate and normalize a sample for streaming operations.
+
+        Apply the detector's declared rules once, with single-row shape
+        semantics. Adapters with additional normalization in _validate()
+        must also supply the equivalent normalization here when incremental.
+        """
         rules = (self.get_validation_rules() - {"require_2d"}) | {"require_single_row"}
         return validate_input(x, rules)
 

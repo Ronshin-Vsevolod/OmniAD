@@ -285,7 +285,11 @@ class BaseTorchAdapter(BaseDetector):
 
             logger.info("Epoch %d/%d | loss=%.6f", epoch + 1, self.epochs, total_loss)
 
-        self._cached_train_scores = self.predict_score(X)
+        if self._requires_training_scores():
+            self._cached_train_scores = self.predict_score(X)
+        else:
+            # Keep the fitted model in inference mode even without scoring.
+            self.model.eval()
 
     def _predict_score_backend(self, X: npt.NDArray[Any]) -> npt.NDArray[Any]:
         """Run batched inference and score via `_compute_anomaly_score()`."""

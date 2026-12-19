@@ -3,6 +3,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 import pytest
+from scipy import sparse
 from sklearn.ensemble import IsolationForest as SklearnIF
 
 from omniad import get_detector
@@ -41,6 +42,23 @@ def test_iforest_parity(random_xy_dataset: tuple[Any, Any, Any]) -> None:
         rtol=1e-5,
         err_msg="IsolationForestAdapter scores must equal -decision_function(X)",
     )
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("as_sparse", [False, True])
+def test_iforest_preserves_representation_values(dtype, as_sparse) -> None:
+    """The registered composition backend must preserve its numeric input."""
+    X = np.random.default_rng(42).normal(size=(50, 5)).astype(dtype)
+    representation = sparse.csr_matrix(X) if as_sparse else X
+    before = representation.copy()
+    model = get_detector("IsolationForest", n_estimators=8, random_state=42, n_jobs=1)
+    model.fit(representation)
+    model.predict_score(representation)
+
+    if as_sparse:
+        assert (representation != before).nnz == 0
+    else:
+        np.testing.assert_array_equal(representation, before)
 
 
 def test_iforest_param_injection() -> None:

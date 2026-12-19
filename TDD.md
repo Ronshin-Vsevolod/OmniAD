@@ -53,6 +53,7 @@ graph TD
         IForest[tabular.iforest.py<br>IsolationForestAdapter]:::l2
         LSTM[timeseries.lstm.py<br>LSTMAdapter]:::l2
         BERT[text.bert.py<br>BertDetectorAdapter]:::l2
+        TFIDF[text.tfidf.py<br>TfidfDetectorAdapter]:::l2
         ConvAE[cv.autoencoder.py<br>ConvAutoencoderAdapter]:::l2
     end
 
@@ -60,6 +61,8 @@ graph TD
         SklearnBase[BaseSklearnAdapter]:::l15
         TorchBase[BaseTorchAdapter]:::l15
         TransformersBase[BaseTransformersAdapter]:::l15
+        RepresentationBase[BaseRepresentationAdapter]:::l15
+        CompositionBase[BaseCompositionAdapter]:::l15
     end
 
     subgraph Layer 1: Core
@@ -77,6 +80,12 @@ graph TD
     Adapter -->|Inherits| Template
     Template -->|Inherits| Base
     Adapter -->|Inherits| Mixins
+    TransformersBase -->|Inherits| RepresentationBase
+    RepresentationBase -->|Inherits| Base
+    BERT -->|Inherits| TransformersBase
+    TFIDF -->|Inherits| RepresentationBase
+    BERT -->|Inherits| CompositionBase
+    TFIDF -->|Inherits| CompositionBase
 
     Base -->|Executes Rules| Validation
     Mixins -.-> Metrics
@@ -94,7 +103,15 @@ graph TD
 We abandoned "God Object" validation functions with 20 boolean flags. Instead, we use a **Rule-based execution pipeline**.
 
 1. **Declaration:** The adapter exposes a `set[str]` of rules via `@classmethod get_validation_rules()`.
-2. **Execution:** `validate_input` executes these rules following a strictly hardcoded `_VALIDATION_ORDER` (e.g., must cast to numpy *before* checking shapes).
+2. **Planning:** `validate_input` resolves the declared rule set to an immutable tuple of functions in the globally defined `_VALIDATION_ORDER` (e.g., cast to numpy *before* checking shapes). Plans are shared through a bounded module-local cache, keyed by the rule set.
+3. **Execution:** Every selected rule runs on the current data in order. Rules may transform the input; data, validation outcomes and model state are never cached.
+
+Use `register_validation_rule()` to add or replace rules. Registration
+invalidates all plans, including those shared by already-created detectors.
+Replacing a name does not duplicate its execution; an explicit `after`
+may reposition it. Registration is a configuration operation and must not
+run concurrently or reentrantly with validation. No plan is stored in a
+detector or serialized with a model.
 
 ```mermaid
 sequenceDiagram
@@ -132,7 +149,57 @@ Users interact with the factory. The factory intercepts `preset="fast"`, retriev
 1. **Seed:** `self._set_seed()` is called to guarantee reproducibility (handling `numpy`, `torch.manual_seed`, and `DataLoader` generators).
 2. **Backend Fit:** `self._fit_backend(X)` is delegated to the adapter.
 3. **Thresholding:** Raw scores lack physical meaning. `BaseDetector` automatically calls `self._calibrate_threshold(X)`. By default, it computes the quantile based on the `contamination` parameter.
-    * *Optimization:* Heavy models (like BERT or LSTM) populate `self._cached_train_scores` during `_fit_backend` to avoid a second inference pass during calibration.
+    * *Optimization:* Adapters can populate `self._cached_train_scores` during `_fit_backend` when calibration requires scores. The cache belongs to a single fit and is cleared by `BaseDetector` even if fitting fails.
+
+#### Representation-based detectors
+
+`BaseRepresentationAdapter` (Layer 1.5) implements the shared lifecycle
+for detectors whose representation producer and detection component are
+fitted separately:
+
+- `_fit_representation(X)`: prepare the producer and obtain training representation Z.
+- `_transform_representation(X)`: transform new validated input.
+- `_fit_on_representation(Z, y)`: fit the detection component without changing
+  the numerical values of Z or the representation producer.
+- `_score_representation(Z)`: compute post-fit anomaly scores without modifying Z.
+
+The training representation is reused for outer threshold calibration; it
+is neither copied nor retained by the template. A backend that needs
+in-place numerical changes must isolate them in its adapter. The
+representation may be dense or sparse. Only scores are passed to the
+existing fit-time cache.
+
+`BaseTransformersAdapter` supplies the representation hooks for a fixed
+transformer encoder; `TfidfDetectorAdapter` uses a fitted vocabulary.
+`BaseCompositionAdapter` remains independent and delegates capabilities
+to an optional nested OmniAD detector. Inner and outer thresholds remain
+independent. Jointly trained encoders (e.g. ConvAutoencoder) retain their
+existing training templates.
+
+#### Incremental learning
+
+`BaseDetector.partial_fit()` owns the streaming lifecycle: verify the
+incremental capability, prior fit and threshold compatibility; fully validate
+and normalize one observation; prepare it once; score before learning when
+the threshold needs updating; learn; update the threshold.
+
+- `_validate_single(x)`: apply the declared single-row validation rules.
+  Incremental adapters with extra normalization in `_validate()` must ensure
+  equivalent normalization here.
+- `_prepare_partial_fit(x_valid)`: prepare the representation used for this
+  update. The default is identity; River builds one feature dictionary.
+- `_score_for_partial_fit(prepared)`: compute a scalar pre-update score
+  without changing model state or the prepared observation. The default
+  calls the already-validated batch backend, not the public scoring API.
+- `IncrementalLearningMixin._partial_fit_backend(prepared, y)`: learn from
+  that same prepared observation.
+
+The core does not retain the representation or score across public calls.
+Fixed or disabled thresholds skip the internal score. The fitted threshold
+strategy declares online-update support via `supports_streaming()` (the
+existing structural update-override contract). A batch-only strategy is
+rejected before learning. This is a compatibility check, not a transaction
+or rollback guarantee for arbitrary backend failures.
 
 ### C. Backend-Agnostic Metrics (`omniad.core.metrics`)
 To support customizable scoring (e.g., changing MSE to MAE or Huber), we use a unified metric registry.

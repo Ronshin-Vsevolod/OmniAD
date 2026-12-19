@@ -89,6 +89,27 @@ def test_score_samples_fallback_is_inverted() -> None:
     np.testing.assert_allclose(model.predict_score(X), expected)
 
 
+@pytest.mark.parametrize("strategy", [None, 0.5, "quantile"])
+def test_fit_scores_only_for_calibration(monkeypatch, strategy) -> None:
+    model = _ScoreSamplesAdapter(threshold_strategy=strategy)
+    calls = []
+    original = model.predict_score
+
+    def counting(X):
+        calls.append(len(X))
+        return original(X)
+
+    monkeypatch.setattr(model, "predict_score", counting)
+    model.fit(X)
+
+    expected = -X.sum(axis=1)
+    assert calls == ([len(X)] if strategy == "quantile" else [])
+    assert model._cached_train_scores is None
+    threshold = np.quantile(expected, 0.9) if strategy == "quantile" else strategy
+    assert model.threshold_ == threshold
+    np.testing.assert_allclose(model.predict_score(X), expected)
+
+
 def test_load_backend_raises_when_model_file_is_missing(tmp_path) -> None:
     """Sklearn backend loading requires its native model file."""
     from omniad import get_detector

@@ -20,6 +20,43 @@ def test_bert_output_shape_and_finiteness(text_dataset) -> None:
     assert np.isfinite(scores).all()
 
 
+def test_bert_fit_embeds_once_and_calibrates_both_thresholds(
+    text_dataset, monkeypatch
+) -> None:
+    require_algo(ALGO)
+    train, _, _ = text_dataset
+    model = get_detector(
+        ALGO,
+        preset="debug",
+        device="cpu",
+        random_state=42,
+        threshold_strategy="quantile",
+        detector_kwargs={
+            "threshold_strategy": "sigma3",
+            "n_estimators": 8,
+            "n_jobs": 1,
+        },
+    )
+    calls = []
+    original_embed = model._embed
+
+    def counting(texts):
+        calls.append(len(texts))
+        return original_embed(texts)
+
+    monkeypatch.setattr(model, "_embed", counting)
+    model.fit(train)
+    assert calls == [len(train)]
+
+    scores = model.predict_score(train)
+    assert calls == [len(train), len(train)]
+    assert model.threshold_ == pytest.approx(np.quantile(scores, 0.9), abs=1e-7)
+    assert model._detector.threshold_ == pytest.approx(
+        scores.mean() + 3 * scores.std(), abs=1e-7
+    )
+    assert model._cached_train_scores is None
+
+
 def test_bert_param_injection(text_dataset) -> None:
     """B. Injection."""
     require_algo(ALGO)

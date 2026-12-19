@@ -4,9 +4,12 @@ Base adapter for HuggingFace Transformers-based anomaly detectors (Layer 1.5).
 Manages the full lifecycle: tokenizer/model loading, embedding extraction,
 batching, chunking for long texts, device management, and serialization.
 
+BaseRepresentationAdapter owns the shared fit and scoring sequence.
+This template supplies transformer embeddings as the representation.
+
 Subclasses implement detection logic on top of embeddings via:
-- _fit_on_embeddings()
-- _score_embeddings()
+- _fit_on_representation()
+- _score_representation()
 - _save_detector()
 - _load_detector()
 """
@@ -22,7 +25,7 @@ from typing import Any, Callable, cast
 import numpy as np
 import numpy.typing as npt
 
-from omniad.core.base import BaseDetector
+from omniad.core.adapters.representation_adapter import BaseRepresentationAdapter
 from omniad.core.exceptions import ConfigError
 from omniad.utils.text import (
     ChunkingName,
@@ -47,7 +50,7 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 
-class BaseTransformersAdapter(BaseDetector):
+class BaseTransformersAdapter(BaseRepresentationAdapter):
     """
     Base adapter for HuggingFace Transformers-based detectors.
 
@@ -257,59 +260,25 @@ class BaseTransformersAdapter(BaseDetector):
             # Chunking: process each text individually
             return np.array([self._embed_single_chunked(t) for t in texts])
 
-    # --- fit / predict_score ---
+    # --- Representation hooks ---
 
-    def _fit_backend(self, X: Any, y: Any | None = None) -> None:
-        """
-        Embed texts, fit detector, cache embeddings for threshold calculation.
-
-        The cache avoids a second BERT inference pass when
-        BaseDetector.fit() calls predict_score(X) immediately after.
-        """
+    def _fit_representation(self, X: Any) -> npt.NDArray[Any]:
+        """Initialize the fixed encoder and embed validated training texts."""
         logger.debug(
             "Transformer: %s, chunking=%s", self.model_name, self.chunking_strategy
         )
         self._check_transformers()
         self._init_transformer()
+        return self._embed(X)
 
-        embeddings = self._embed(X)
-        self._fit_on_embeddings(embeddings, y)
-
-    def _predict_score_backend(self, X: list[str]) -> npt.NDArray[Any]:
-        """Embed validated texts and score via `_score_embeddings()`."""
+    def _transform_representation(self, X: Any) -> npt.NDArray[Any]:
+        """Embed validated texts using the initialized encoder."""
         logger.debug("predict_score: n_samples=%d", len(X))
         if self._transformer is None:
             self._init_transformer()
-        embeddings = self._embed(X)
-        return self._score_embeddings(embeddings)
+        return self._embed(X)
 
-    # --- Abstract interface for subclasses ---
-
-    @abstractmethod
-    def _fit_on_embeddings(self, embeddings: npt.NDArray[Any], y: Any = None) -> None:
-        """
-        Fit the anomaly detector on embedding vectors.
-
-        Parameters
-        ----------
-        embeddings : np.ndarray of shape (n_samples, hidden_dim)
-        y : ignored
-        """
-
-    @abstractmethod
-    def _score_embeddings(self, embeddings: npt.NDArray[Any]) -> npt.NDArray[Any]:
-        """
-        Compute anomaly scores from embedding vectors.
-
-        Parameters
-        ----------
-        embeddings : np.ndarray of shape (n_samples, hidden_dim)
-
-        Returns
-        -------
-        scores : np.ndarray of shape (n_samples,)
-            Higher = more anomalous.
-        """
+    # --- Detector serialization hooks ---
 
     @abstractmethod
     def _save_detector(self, path: str) -> None:

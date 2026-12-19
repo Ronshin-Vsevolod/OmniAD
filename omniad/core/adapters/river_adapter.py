@@ -15,6 +15,11 @@ family of backends, batch is the degenerate case of
 streaming, not the other way around (contrast with BaseTorchAdapter,
 where the relationship is reversed: fit() is primary and partial_fit()
 is a secondary, opt-in mode).
+
+BaseDetector owns the partial_fit lifecycle, including validation and
+score-before-learn ordering. River prepares one feature dictionary per
+update and reuses it for both primitives; scoring must not mutate that
+dictionary or train the backend.
 """
 from __future__ import annotations
 
@@ -95,16 +100,18 @@ class BaseRiverAdapter(BaseDetector, IncrementalLearningMixin):
     def _fit_backend(self, X: Any, y: Any | None = None) -> None:
         """
         Batch fit as a loop over the same learn_one/score_one primitive
-        used by partial_fit(). Caches training scores (test-then-train)
-        to avoid a second pass during threshold calibration.
+        used by partial_fit(). When threshold calibration requires scores,
+        collects them before each learning step (test-then-train).
+        Fixed or disabled thresholds only require learning.
         """
         self._check_river()
         self._backend_model = self._build_backend()
 
-        scores = np.empty(len(X))
+        scores = np.empty(len(X)) if self._requires_training_scores() else None
         for i, row in enumerate(X):
             x_dict = self._row_to_dict(row)
-            scores[i] = self.backend_model.score_one(x_dict)
+            if scores is not None:
+                scores[i] = self.backend_model.score_one(x_dict)
             self.backend_model.learn_one(x_dict)
         self._cached_train_scores = scores
 
@@ -114,9 +121,19 @@ class BaseRiverAdapter(BaseDetector, IncrementalLearningMixin):
             [self.backend_model.score_one(self._row_to_dict(row)) for row in X]
         )
 
-    def _partial_fit_backend(self, x: Any, y: Any | None = None) -> None:
-        """Update the backend with a single streaming sample."""
-        self.backend_model.learn_one(self._row_to_dict(x[0]))
+    def _prepare_partial_fit(self, x_valid: Any) -> dict[int, float]:
+        """Encode the validated sample once for the incremental update."""
+        return self._row_to_dict(x_valid[0])
+
+    def _score_for_partial_fit(self, prepared: dict[int, float]) -> float:
+        """Return a scalar pre-update score without batch conversion."""
+        return float(self.backend_model.score_one(prepared))
+
+    def _partial_fit_backend(
+        self, prepared: dict[int, float], y: Any | None = None
+    ) -> None:
+        """Learn from the same prepared sample used for scoring."""
+        self.backend_model.learn_one(prepared)
 
     def _save_backend(self, path: str) -> None:
         """Save the river model via joblib (river objects are picklable)."""

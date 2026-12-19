@@ -65,3 +65,48 @@ def test_without_cache_calibration_calls_predict_score_once(monkeypatch) -> None
     monkeypatch.setattr(model, "predict_score", counting)
     model.fit(X)
     assert calls["count"] == 1
+
+
+@pytest.mark.parametrize("strategy", [None, 0.5, "quantile"])
+def test_training_scores_do_not_survive_fit_or_refit(strategy) -> None:
+    model = DummyCachingDetector(threshold_strategy=strategy).fit(X)
+    assert model._cached_train_scores is None
+
+    model.threshold_strategy = "quantile"
+    new_data = X[:17] * 3
+    model.fit(new_data)
+    assert model._cached_train_scores is None
+    assert model.threshold_ == pytest.approx(
+        np.quantile(model.predict_score(new_data), 0.9)
+    )
+
+
+def test_training_cache_is_cleared_on_calibration_failure() -> None:
+    def fail(scores, contamination):
+        raise RuntimeError("calibration failed")
+
+    model = DummyCachingDetector(threshold_strategy=fail)
+    with pytest.raises(RuntimeError, match="calibration failed"):
+        model.fit(X)
+    assert model._cached_train_scores is None
+
+    model.threshold_strategy = "quantile"
+    model.fit(X[:17])
+    assert model.threshold_ == pytest.approx(
+        np.quantile(model.predict_score(X[:17]), 0.9)
+    )
+
+
+def test_refit_without_new_cache_uses_current_scores(monkeypatch):
+    model = DummyCachingDetector(threshold_strategy=None)
+    model.fit(X)
+
+    def fit_without_cache(X, y=None):
+        DummyDetector._fit_backend(model, X, y)
+
+    monkeypatch.setattr(model, "_fit_backend", fit_without_cache)
+    model.threshold_strategy = "quantile"
+    new_data = X[:17] * 3
+    model.fit(new_data)
+    assert model.threshold_ == np.quantile(model.predict_score(new_data), 0.9)
+    assert model._cached_train_scores is None

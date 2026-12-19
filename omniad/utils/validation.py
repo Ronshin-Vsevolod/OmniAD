@@ -5,20 +5,24 @@ Design
 ------
 Adapters *declare* what they need via get_validation_rules() -> set[str].
 The validator *executes* rules in the globally defined safe order
-(_VALIDATION_ORDER). Adapters never control execution order.
+(_VALIDATION_ORDER). Adapters never control execution order. Plans cache
+only ordered rule functions, never data or validation results. Register
+rules through register_validation_rule() during configuration; concurrent
+registry mutation and validation are not supported.
 
 Adding a new rule
 -----------------
 1. Write _rule_<name>(X: Any) -> Any.
-2. Register it in _VALIDATION_REGISTRY.
-3. Insert it at the correct position in _VALIDATION_ORDER.
-4. Add the key to the relevant adapter's get_validation_rules().
+2. Register it using register_validation_rule() (or declare a built-in
+   in the registry and its execution order).
+3. Add the key to the relevant adapter's get_validation_rules().
 """
 
 from __future__ import annotations
 
 import inspect
 import logging
+from functools import lru_cache
 from typing import Any, Callable, cast
 
 import numpy as np
@@ -59,6 +63,9 @@ def _to_numpy(X: Any) -> npt.NDArray[Any]:
     DataFormatError
         If conversion fails or pandas object cannot be converted.
     """
+    if isinstance(X, np.ndarray):
+        return cast("npt.NDArray[Any]", X)
+
     import scipy.sparse as sp
 
     if sp.issparse(X):
@@ -72,9 +79,6 @@ def _to_numpy(X: Any) -> npt.NDArray[Any]:
         raise DataFormatError(
             "Input looks like a pandas object but cannot be converted to numpy."
         )
-
-    if isinstance(X, np.ndarray):
-        return cast("npt.NDArray[Any]", X)
 
     return cast("npt.NDArray[Any]", np.asarray(X))
 
@@ -311,7 +315,10 @@ def register_validation_rule(
     after: str | None = None,
 ) -> None:
     """
-    Register a custom validation rule globally.
+    Register a custom validation rule globally and invalidate cached plans.
+
+    Registration is a configuration operation, not a concurrent or
+    reentrant mutation of the validation pipeline.
 
     Parameters
     ----------
@@ -321,8 +328,10 @@ def register_validation_rule(
         fn(X: Any) -> Any — returns transformed X or raises
         DataFormatError.
     after : str or None
-        Insert into _VALIDATION_ORDER immediately after this rule.
-        If None or not found, appended at the end.
+        Insert immediately after this rule. New names are appended if
+        None or not found. Re-registering a name replaces its function
+        without duplicating the rule; None or the name itself preserves
+        its position, otherwise the rule is moved to the requested position.
 
     Examples
     --------
@@ -338,16 +347,34 @@ def register_validation_rule(
 
     _VALIDATION_REGISTRY[name] = fn
 
-    if after is not None and after in _VALIDATION_ORDER:
-        idx = _VALIDATION_ORDER.index(after)
-        _VALIDATION_ORDER = (
-            _VALIDATION_ORDER[: idx + 1] + (name,) + _VALIDATION_ORDER[idx + 1 :]
-        )
-    else:
-        _VALIDATION_ORDER = _VALIDATION_ORDER + (name,)
+    if name not in _VALIDATION_ORDER or after not in (None, name):
+        order = tuple(rule for rule in _VALIDATION_ORDER if rule != name)
+        if after is not None and after in order:
+            idx = order.index(after) + 1
+            _VALIDATION_ORDER = order[:idx] + (name,) + order[idx:]
+        else:
+            _VALIDATION_ORDER = order + (name,)
+
+    _resolve_validation_plan.cache_clear()
 
 
 #  --- Entry point ---
+
+
+@lru_cache(maxsize=128)
+def _resolve_validation_plan(
+    rules: frozenset[str],
+) -> tuple[Callable[[Any], Any], ...]:
+    """Resolve a rule declaration into an ordered, reusable execution plan."""
+    unknown = rules - _VALIDATION_REGISTRY.keys()
+    if unknown:
+        raise ValueError(
+            f"Unknown validation rules: {set(unknown)}. "
+            f"Available: {sorted(_VALIDATION_REGISTRY.keys())}"
+        )
+    return tuple(
+        _VALIDATION_REGISTRY[name] for name in _VALIDATION_ORDER if name in rules
+    )
 
 
 def validate_input(X: Any, rules: set[str]) -> Any:
@@ -374,16 +401,8 @@ def validate_input(X: Any, rules: set[str]) -> Any:
     ValueError
         If rules contains unknown rule names.
     """
-    unknown = rules - set(_VALIDATION_REGISTRY.keys())
-    if unknown:
-        raise ValueError(
-            f"Unknown validation rules: {unknown}. "
-            f"Available: {sorted(_VALIDATION_REGISTRY.keys())}"
-        )
-
-    for rule in _VALIDATION_ORDER:
-        if rule in rules:
-            X = _VALIDATION_REGISTRY[rule](X)
+    for rule in _resolve_validation_plan(frozenset(rules)):
+        X = rule(X)
 
     return X
 

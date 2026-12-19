@@ -62,7 +62,7 @@ def test_transformers_template_translates_backend_errors(
     model = get_detector("BertDetector", preset="debug").fit(train)
     monkeypatch.setattr(
         model,
-        "_score_embeddings",
+        "_score_representation",
         lambda emb: (_ for _ in ()).throw(RuntimeError("boom")),
     )
     with pytest.raises(BackendError, match="predict_score"):

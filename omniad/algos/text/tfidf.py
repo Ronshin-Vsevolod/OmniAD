@@ -9,7 +9,7 @@ import numpy.typing as npt
 from sklearn.feature_extraction.text import TfidfVectorizer
 
 from omniad.core.adapters.composition_adapter import BaseCompositionAdapter
-from omniad.core.base import BaseDetector
+from omniad.core.adapters.representation_adapter import BaseRepresentationAdapter
 from omniad.core.exceptions import ConfigError
 from omniad.utils.detectors import build_detector, get_available_detectors
 from omniad.utils.introspection import (
@@ -21,7 +21,7 @@ from omniad.utils.introspection import (
 logger = logging.getLogger(__name__)
 
 
-class TfidfDetectorAdapter(BaseDetector, BaseCompositionAdapter):
+class TfidfDetectorAdapter(BaseRepresentationAdapter, BaseCompositionAdapter):
     """
     Text anomaly detector using TF-IDF vectorization.
 
@@ -90,7 +90,8 @@ class TfidfDetectorAdapter(BaseDetector, BaseCompositionAdapter):
     def get_validation_rules(cls) -> set[str]:
         return {"domain_text"}
 
-    def _fit_backend(self, X: Any, y: Any | None = None) -> None:
+    def _fit_representation(self, X: Any) -> Any:
+        """Fit the vocabulary and return the sparse training representation."""
         logger.debug(
             "Vectorizer: max_features=%d, ngram_range=%s",
             self.max_features,
@@ -102,8 +103,14 @@ class TfidfDetectorAdapter(BaseDetector, BaseCompositionAdapter):
             max_features=self.max_features,
             ngram_range=self.ngram_range,
         )
-        vectors = self._vectorizer.fit_transform(X)
+        return self._vectorizer.fit_transform(X)
 
+    def _transform_representation(self, X: Any) -> Any:
+        """Transform validated text with the fitted vocabulary."""
+        return self._vectorizer.transform(X)
+
+    def _fit_on_representation(self, Z: Any, y: Any | None = None) -> None:
+        """Fit the inner detector on the sparse representation."""
         self._detector = build_detector(
             name=self.detector,
             caller="TfidfDetector",
@@ -111,13 +118,12 @@ class TfidfDetectorAdapter(BaseDetector, BaseCompositionAdapter):
             random_state=self.random_state,
             **(self.detector_kwargs or {}),
         )
-        self._detector.fit(vectors)
+        self._detector.fit(Z)
         self._backend_model = self._detector.backend_model
 
-    def _predict_score_backend(self, X: list[str]) -> npt.NDArray[Any]:
-        """Vectorize validated text, delegate to the inner detector."""
-        vectors = self._vectorizer.transform(X)
-        return cast(npt.NDArray[Any], self._detector.predict_score(vectors))
+    def _score_representation(self, Z: Any) -> npt.NDArray[Any]:
+        """Delegate scoring to the fitted inner detector."""
+        return cast(npt.NDArray[Any], self._detector.predict_score(Z))
 
     def _save_backend(self, path: str) -> None:
         import joblib
@@ -142,7 +148,7 @@ class TfidfDetectorAdapter(BaseDetector, BaseCompositionAdapter):
     def _to_vectors(self, X: Any) -> Any:
         """Validate raw text and return its embedding for delegated calls."""
         X = self._validate(X)
-        vectors = self._vectorizer.transform(X)
+        vectors = self._transform_representation(X)
         return np.asarray(vectors.todense())
 
     @classmethod
